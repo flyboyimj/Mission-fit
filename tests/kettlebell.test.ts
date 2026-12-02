@@ -77,7 +77,7 @@ describe('kettlebell-only workouts', () => {
       const paired = block.items.filter((i) => i.group);
       expect(paired.length, focus).toBeGreaterThanOrEqual(4);
       for (const it of paired) { expect(it.restSec).toBe(KB_ALT_REST_SEC); expect(it.switchSec).toBe(KB_ALT_REST_SEC); }
-      expect(block.description).toMatch(/alternate in pairs/);
+      expect(block.description).toMatch(/never do the same exercise twice in a row/);
 
       // Steps: A1 set, 30 s rest, A2 set, 30 s rest, A1 set … — never two sets of the same lift in a row.
       const a1 = paired[0].exerciseId, a2 = paired[1].exerciseId;
@@ -105,11 +105,35 @@ describe('kettlebell-only workouts', () => {
     }
   });
 
-  it('dumbbell workouts do not alternate (no kettlebell pairing)', () => {
+  it('dumbbell, cable and machine workouts alternate too', () => {
     const r = generateWorkout(params({ ...defaultGym(), kettlebell: false }, 'upper', 'strength'), { profile: p, sessions: [] });
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    for (const it of r.workout.blocks.flatMap((b) => b.items)) expect(it.switchSec).toBeUndefined();
-    for (const s of r.workout.steps) expect(s.alternate).toBeUndefined();
+    const sets = r.workout.steps.filter((s) => s.kind === 'set');
+    expect(sets.length).toBeGreaterThan(0);
+    for (const s of sets) expect(s.alternate).toBe(true);
   });
+});
+
+describe('never the same exercise twice in a row', () => {
+  const p = profile();
+  const invs: [string, Inventory][] = [['gym', defaultGym()], ['home', defaultHome()], ['kb', kbOnly(defaultHome())], ['gym-no-kb', { ...defaultGym(), kettlebell: false }]];
+  for (const [where, inv] of invs) {
+    for (const focus of ['full', 'upper', 'lower', 'push', 'pull', 'core'] as Focus[]) {
+      for (const duration of [20, 30, 45, 60] as const) {
+        it(`${where} · ${focus} · ${duration} min`, () => {
+          for (const style of ['strength', 'strength-cond'] as Style[]) {
+            const r = generateWorkout({ ...params(inv, focus, style), duration }, { profile: p, sessions: [] });
+            if (!r.ok) continue;
+            for (const b of r.workout.blocks.filter((x) => x.kind === 'strength' || x.kind === 'core')) {
+              const sets = r.workout.steps.filter((s) => s.blockId === b.id && s.kind === 'set');
+              const distinct = new Set(sets.map((s) => s.exerciseId));
+              if (distinct.size < 2) continue;
+              for (let i = 1; i < sets.length; i++) expect(sets[i].exerciseId, `${style} ${b.id} step ${i}`).not.toBe(sets[i - 1].exerciseId);
+            }
+          }
+        });
+      }
+    }
+  }
 });
