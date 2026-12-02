@@ -460,10 +460,10 @@ function buildStrength(budget: number, st: PickState, maxRpe: number, out: Build
   }
 
   if (carryItem) { items.push(carryItem); out.patterns.add('carry'); }
-  const kbLayout = kbPairLayout(items.map((_, i) => i), items, p.inventory);
+  const kbLayout = altLayout(items.map((_, i) => i), items);
   const kbPaired = kbLayout.some((g) => g.length > 1);
   const rest = restChoice(p);
-  const finalItems = kbPaired ? applyKbPairs(items, kbLayout, rest) : items;
+  const finalItems = kbPaired ? applyAltPairs(items, kbLayout, rest) : items;
   // A non-core focus that ends up with only core work would be misleading — report it instead.
   const substantive = items.filter((i) => !['core'].includes(getExercise(i.exerciseId).pattern));
   if (!items.length || (!slotsOverride && p.focus !== 'core' && substantive.length === 0)) {
@@ -474,7 +474,7 @@ function buildStrength(budget: number, st: PickState, maxRpe: number, out: Build
     id: 'strength',
     title: p.style === 'strength-cond' ? 'Strength Block (first, while fresh)' : 'Strength Block',
     kind: 'strength',
-    description: kbPaired ? `${kbDesc(rest)} Log weight and reps each set so progress can be tracked.` : `Controlled reps, ${rest} s rest between sets. Log weight and reps each set so progress can be tracked.`,
+    description: kbPaired ? `${altDesc(rest)} Log weight and reps each set so progress can be tracked.` : `Controlled reps, ${rest} s rest between sets. Log weight and reps each set so progress can be tracked.`,
     items: finalItems,
   });
   return used;
@@ -585,30 +585,42 @@ function buildIntervals(budget: number, st: PickState, cap: { maxRpe: number; vi
 // supersets/trisets (back-to-back with short transitions) keep the full count.
 
 const SUPERSET_MOVE_SEC = 15;
-/** Kettlebell lifts alternate in pairs (A1, A2, A1, A2…) with the chosen rest after every exercise (default 30 s). */
-export const KB_ALT_REST_SEC = DEFAULT_REST_SEC;
+/** Lifts alternate in pairs (A1, A2, A1, A2…) with the chosen rest after every exercise (default 30 s). */
+export const ALT_REST_SEC = DEFAULT_REST_SEC;
+/** @deprecated kept for older imports; same as ALT_REST_SEC. */
+export const KB_ALT_REST_SEC = ALT_REST_SEC;
 
-function usesKettlebell(item: BlockItem, inv: Inventory): boolean {
-  return (equipOptionFor(getExercise(item.exerciseId), inv) ?? []).includes('kettlebell');
+/** Rep-based lifts alternate; timed holds and carries stay as their own unit. */
+function canAlternate(item: BlockItem): boolean {
+  return !item.workSec;
 }
-/** Pairs kettlebell lifts that work different muscles where possible; everything else stays a single unit. */
-function kbPairLayout(order: number[], items: BlockItem[], inv: Inventory): number[][] {
+/**
+ * Pairs lifts so the same exercise is never done twice in a row: A1, rest, A2, rest, A1…
+ * Partners work different muscles where possible. An odd lift out joins the previous pair (A1, A2, A3).
+ */
+function altLayout(order: number[], items: BlockItem[]): number[][] {
   const out: number[][] = [];
   const taken = new Set<number>();
   const primary = (i: number) => getExercise(items[i].exerciseId).muscles[0];
+  let lastMulti = -1;
   for (const i of order) {
     if (taken.has(i)) continue;
     taken.add(i);
-    if (!usesKettlebell(items[i], inv) || items[i].workSec) { out.push([i]); continue; }
-    const rest = order.filter((j) => !taken.has(j) && usesKettlebell(items[j], inv) && !items[j].workSec);
+    if (!canAlternate(items[i])) { out.push([i]); continue; }
+    const rest = order.filter((j) => !taken.has(j) && canAlternate(items[j]));
     const j = rest.find((x) => primary(x) !== primary(i)) ?? rest[0];
-    if (j === undefined) { out.push([i]); continue; }
+    if (j === undefined) {
+      if (lastMulti >= 0 && out[lastMulti].length === 2) out[lastMulti].push(i);
+      else out.push([i]);
+      continue;
+    }
     taken.add(j);
     out.push([i, j]);
+    lastMulti = out.length - 1;
   }
   return out;
 }
-function applyKbPairs(items: BlockItem[], layout: number[][], rest: number): BlockItem[] {
+function applyAltPairs(items: BlockItem[], layout: number[][], rest: number): BlockItem[] {
   const ordered: BlockItem[] = [];
   let letter = 0;
   for (const g of layout) {
@@ -616,13 +628,13 @@ function applyKbPairs(items: BlockItem[], layout: number[][], rest: number): Blo
     g.forEach((i, k) => {
       const it = items[i];
       it.group = label ? `${label}${k + 1}` : undefined;
-      if (label) { it.restSec = rest; it.switchSec = rest; }
+      if (label) { it.restSec = rest; it.switchSec = rest; } else it.switchSec = undefined;
       ordered.push(it);
     });
   }
   return ordered;
 }
-const kbDesc = (rest: number) => `Kettlebell lifts alternate in pairs: one set of A1, rest ${rest} s, one set of A2, rest ${rest} s, and repeat for all sets.`;
+const altDesc = (rest: number) => `Lifts alternate so you never do the same exercise twice in a row: one set of A1, rest ${rest} s, one set of A2, rest ${rest} s, and repeat for all sets.`;
 
 interface SplitGroup { label: string; slots: Slot[]; fallback?: Pattern }
 export const SPLIT_GROUPS: Record<'push' | 'pull', SplitGroup[]> = {
@@ -752,11 +764,10 @@ function buildSplit(focus: 'push' | 'pull' | 'custom', budget: number, st: PickS
   const pairs: number[][] | null = !full || focus === 'custom' ? null : focus === 'push'
     ? [[byGroup[0][0]], [byGroup[1][0]], [byGroup[0][1], byGroup[2][0]], [byGroup[0][2], byGroup[1][1]], [byGroup[1][2], byGroup[2][1]], [byGroup[2][2]]]
     : [[byGroup[0][0]], [byGroup[0][1]], [byGroup[0][2], byGroup[1][0]], [byGroup[1][1], byGroup[1][2]]];
-  const inv = p.inventory;
-  const kbCount = items.filter((it) => usesKettlebell(it, inv) && !it.workSec).length;
+  const kbCount = items.filter((it) => canAlternate(it)).length;
   const kbMode = kbCount >= 2;
   const kbOf = (lists: number[][]) => {
-    const lay = kbPairLayout(zipGroups(lists).flat(), items, inv);
+    const lay = altLayout(zipGroups(lists).flat(), items);
     for (const g of lay) for (const i of g) items[i].switchSec = g.length > 1 ? chosenRest : undefined;
     return lay;
   };
@@ -835,7 +846,7 @@ function buildSplit(focus: 'push' | 'pull' | 'custom', budget: number, st: PickS
     id: 'strength',
     title: focus === 'custom' ? `Custom — ${groups.map((g) => g.label.charAt(0).toUpperCase() + g.label.slice(1)).join(' · ')}` : focus === 'push' ? 'Push Day — Chest · Shoulders · Triceps' : 'Pull Day — Back · Biceps',
     kind: 'strength',
-    description: kbMode ? `${per} — 3–4 sets of 8–12 each. ${kbDesc(chosenRest)} Log weight and reps every set.`
+    description: kbMode ? `${per} — 3–4 sets of 8–12 each. ${altDesc(chosenRest)} Log weight and reps every set.`
       : `${per} — 3–4 sets of 8–12 each. ${structure}${structure === 'Straight sets' ? ` with ${chosenRest} s rest between sets` : `: do the lettered exercises back-to-back (${SUPERSET_MOVE_SEC}s to switch), then rest ${chosenRest} s`}. Log weight and reps every set.`,
     items: ordered,
   });

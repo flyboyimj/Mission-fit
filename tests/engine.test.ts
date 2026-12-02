@@ -298,9 +298,17 @@ describe('push / pull days', () => {
     const r = generateWorkout(params({ style: 'strength', focus: 'push', duration: 60 }), { profile: neutralOff, sessions: [], now: NOW });
     if (!r.ok) throw new Error(r.error);
     const ids = r.workout.blocks.find((b) => b.kind === 'strength')!.items.map((i) => i.exerciseId);
-    expect(ids).toEqual(['db-bench-neutral', 'db-incline-press', 'machine-fly', 'seated-db-press', 'smith-shoulder-press', 'lateral-raise', 'cable-pushdown', 'db-triceps-ext', 'db-kickback']);
-    // 60 min = straight sets in muscle-group order
-    expect(r.workout.blocks.find((b) => b.kind === 'strength')!.items.every((i) => !i.group)).toBe(true);
+    expect([...ids].sort()).toEqual(['db-bench-neutral', 'db-incline-press', 'machine-fly', 'seated-db-press', 'smith-shoulder-press', 'lateral-raise', 'cable-pushdown', 'db-triceps-ext', 'db-kickback'].sort());
+    // Within each muscle group the template order holds; lifts are interleaved so they alternate.
+    const pos = (id: string) => ids.indexOf(id);
+    expect(pos('db-bench-neutral')).toBeLessThan(pos('db-incline-press'));
+    expect(pos('db-incline-press')).toBeLessThan(pos('machine-fly'));
+    expect(pos('seated-db-press')).toBeLessThan(pos('smith-shoulder-press'));
+    expect(pos('smith-shoulder-press')).toBeLessThan(pos('lateral-raise'));
+    expect(pos('cable-pushdown')).toBeLessThan(pos('db-triceps-ext'));
+    expect(pos('db-triceps-ext')).toBeLessThan(pos('db-kickback'));
+    expect(ids[0]).toBe('db-bench-neutral');
+    expect(r.workout.blocks.find((b) => b.kind === 'strength')!.items.every((i) => !!i.group)).toBe(true);
   });
   it('Smith press (bar grip) is replaced by a neutral-grip press while "prefer neutral grips" is on', () => {
     const r = generateWorkout(params({ style: 'strength', focus: 'push', duration: 60 }), { profile: p, sessions: [], now: NOW });
@@ -309,15 +317,17 @@ describe('push / pull days', () => {
     expect(ids).not.toContain('smith-shoulder-press');
     expect(ids).toContain('machine-shoulder-press');
   });
-  it('supersets run back-to-back in the active workout steps', () => {
+  it('lifts alternate in the active workout steps with the chosen rest between exercises', () => {
     const r = generateWorkout(params({ style: 'strength', focus: 'push', duration: 45, restSec: 45 }), { profile: p, sessions: [], now: NOW });
     if (!r.ok) throw new Error(r.error);
     const w = r.workout;
     const sets = w.steps.filter((s) => s.kind === 'set');
     expect(sets[0].group).toBe('A1');
     const i = w.steps.indexOf(sets[0]);
-    expect(w.steps[i + 1].kind).toBe('transition');
+    expect(w.steps[i + 1].kind).toBe('rest');
+    expect(w.steps[i + 1].durationSec).toBe(45);
     expect(w.steps[i + 2].group).toBe('A2');
+    expect(w.steps[i + 2].alternate).toBe(true);
   });
   it('never drops shoulders: every push style/duration keeps 3 chest, 3 shoulders, 3 triceps', () => {
     for (const style of ['strength', 'strength-cond'] as Style[])
